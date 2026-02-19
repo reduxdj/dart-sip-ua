@@ -2793,15 +2793,17 @@ class RTCSession extends EventManager implements Owner {
   }
 
   /**
-   * Correctly set the SDP direction attributes if the call is on local hold.
+   * Correctly set the SDP direction attributes for hold/unhold.
    * Uses regex on the raw SDP string so direction lines (a=sendrecv etc.) are
    * reliably set for re-INVITE hold/unhold (some servers are strict about format).
+   *
+   * When neither side is on hold, any `sendonly` or `inactive` direction left
+   * over from a previous hold is restored to `sendrecv`/`recvonly` so the
+   * remote side knows media is flowing again (fixes unhold).
    */
   String? _mangleOffer(String? sdpInput) {
     if (sdpInput == null || sdpInput.isEmpty) return sdpInput;
-    if (!_localHold && !_remoteHold) return sdpInput;
 
-    // Match whole-line direction attributes (media-level a=sendrecv, a=sendonly, etc.)
     final directionLine = RegExp(r'^a=(sendrecv|sendonly|recvonly|inactive)\r?$', multiLine: true);
 
     String replaceDirection(Match m) {
@@ -2814,17 +2816,20 @@ class RTCSession extends EventManager implements Owner {
       } else if (_remoteHold) {
         replacement = current == 'sendrecv' ? 'recvonly' : (current == 'sendonly' ? 'inactive' : current);
       } else {
-        replacement = current;
+        // Neither side on hold: restore full duplex
+        replacement = current == 'sendonly' ? 'sendrecv' : (current == 'inactive' ? 'recvonly' : current);
       }
       return 'a=$replacement';
     }
 
     if (_localHold && !_remoteHold) {
-      logger.d('mangleOffer() | me on hold, mangling offer (regex)');
+      logger.d('mangleOffer() | me on hold, mangling offer');
     } else if (_localHold && _remoteHold) {
-      logger.d('mangleOffer() | both on hold, mangling offer (regex)');
+      logger.d('mangleOffer() | both on hold, mangling offer');
     } else if (_remoteHold) {
-      logger.d('mangleOffer() | remote on hold, mangling offer (regex)');
+      logger.d('mangleOffer() | remote on hold, mangling offer');
+    } else {
+      logger.d('mangleOffer() | unhold, restoring sendrecv');
     }
 
     return sdpInput.replaceAllMapped(directionLine, replaceDirection);
